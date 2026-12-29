@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { cascade } from '../src/water/cascade.js';
+import createHistory from '../src/world/history.js';
+import { TYPES } from '../src/world/scatter.js';
+
+const stream = { width: 3, points: [[-4, 0], [0, 0], [8, 0]] };
+
+test('the sheet clears the cliff, splashes on landing and follows the tide', () => {
+  const slope = (x) => x < 0 ? 8 : -1;
+  const marks = cascade(stream, slope, 1);
+  assert.ok(marks.every((v) => v.every(Number.isFinite)));
+  assert.ok(marks.some(([x, y]) => x > 1 && y > 5));
+  assert.ok(marks.some((v) => v[6] > 1));
+  assert.ok(marks.every((v) => v[1] >= 1));
+  assert.ok(!cascade(stream, () => 1, 0).some((v) => v[6] > 1));
+  assert.deepEqual(cascade({ ...stream, points: [[1, 1], [1, 1]] }, slope, 0), []);
+});
+
+test('water-only edits round-trip without terrain changes; malformed files leave the world intact', async () => {
+  const items = Object.fromEntries(TYPES.map((key) => [key, { keys: [], rows: [] }]));
+  const ctx = {
+    params: { set() {} },
+    terrain: {
+      heights: new Float32Array(4), base: new Float32Array(4), paint: new Uint8Array(16),
+      seed: 1, size: 256, res: 2, paintRes: 2, cell: 1,
+      startStroke() {}, rest() {}, flush() {}, touch() {}, generate() {},
+    },
+    scatter: { items: {}, snapshot: () => ({}), save: () => items, restore() {}, load() {}, populate() {} },
+  };
+  await createHistory(ctx);
+  const { world } = ctx, original = JSON.parse(JSON.stringify(world.save()));
+  assert.ok(!('waterfalls' in original));
+  world.begin();
+  world.waterfalls = [stream];
+  world.commit();
+  const saved = JSON.parse(JSON.stringify(world.save()));
+  world.undo();
+  assert.deepEqual(world.waterfalls, []);
+  world.redo();
+  assert.deepEqual(world.waterfalls, [stream]);
+  world.regenerate(2);
+  assert.deepEqual(world.waterfalls, []);
+  world.load(saved);
+  assert.deepEqual(world.waterfalls, [stream]);
+  for (const waterfalls of [null, Array(25).fill(stream), [{ ...stream, width: -2 }], [{ ...stream, points: [[0, 0], [999, 1]] }]]) {
+    assert.throws(() => world.load({ ...saved, waterfalls }), /bad waterfalls/);
+    assert.deepEqual(world.waterfalls, [stream]);
+  }
+  world.load(original);
+  assert.deepEqual(world.waterfalls, []);
+});

@@ -1,0 +1,86 @@
+import { Mesh, setState } from '../core/gl.js';
+import { cascade, spray, wash } from './cascade.js';
+
+const VS = /* glsl */ `
+#include <world>
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec4 aMark;
+layout(location = 2) in vec2 aUpstream;
+out vec4 vMark;
+${spray}
+void main() {
+  vec3 p = aPos;
+  // The generated stone buttresses stand proud of the height field.
+  if (aMark.w < .5) {
+    for (int i = 0; i <= 14; ++i) {
+      float d = float(i) * .25;
+      float rock = objectTop(p.xz + aUpstream * d);
+      p.y = max(p.y, rock + .28 - .8 * d * d);
+    }
+  } else if (aMark.w > 1.5) p.y = max(p.y, objectTop(p.xz) + .12);
+  if (aMark.w > 1.5) p += toss(aMark, uTime, transpose(uView)[0].xyz, transpose(uView)[1].xyz);
+  // As with the sea spray, allow a little depth for the rock details
+  // missing from the coarse top map. Never pull through the near plane.
+  float bias = aMark.w < .5 ? .32 + .8 * aMark.z : .18;
+  vec4 clip = uViewProj * vec4(p, 1.);
+  if (clip.w > uLens.x + bias) {
+    vec4 nearer = uViewProj * vec4(p - uCamFwd.xyz * bias, 1.);
+    clip.z = nearer.z * clip.w / nearer.w;
+  }
+  gl_Position = clip;
+  vMark = aMark;
+}`;
+
+const FS = /* glsl */ `
+#include <frame>
+in vec4 vMark;
+out vec4 o;
+${wash}
+void main() {
+  vec4 c = cascadePaint(vMark, uTime);
+  o = vec4(c.rgb * c.a, c.a);
+}`;
+
+export default async function create(ctx) {
+  const { terrain, world, gl, params } = ctx;
+  const program = ctx.program('waterfalls', VS, FS);
+  const meshes = [];
+  let seen;
+  terrain.onChange((rect) => { if (rect.height) seen = null; });
+  params.on((key) => { if (key === 'tide') seen = null; });
+  const ground = (x, z) => terrain.heightAt(x, z);
+
+  return {
+    name: 'waterfalls',
+    drawOverlay() {
+      const paths = world.waterfalls;
+      if (!paths.length) return;
+      if (paths !== seen) {
+        paths.forEach((path, i) => {
+          if (path === seen?.[i]) return;
+          const mesh = meshes[i] ||= new Mesh(gl, { mode: gl.TRIANGLE_STRIP, attrs: [
+            { loc: 0, size: 3, data: 0, dynamic: true },
+            { loc: 1, size: 4, data: 0, dynamic: true },
+            { loc: 2, size: 2, data: 0, dynamic: true },
+          ] });
+          const vertices = cascade(path, ground, params.tide);
+          const pos = new Float32Array(vertices.length * 3), marks = new Float32Array(vertices.length * 4);
+          const upstream = new Float32Array(vertices.length * 2);
+          vertices.forEach(([x, y, z, u, v, grade, kind, dx = 0, dz = 0], j) => {
+            upstream.set([dx, dz], j * 2);
+            pos.set([x, y, z], j * 3);
+            marks.set([u, v, grade, kind], j * 4);
+          });
+          mesh.update(0, pos);
+          mesh.update(1, marks);
+          mesh.update(2, upstream);
+          mesh.count = vertices.length;
+        });
+        seen = paths;
+      }
+      setState(gl, { write: false, blend: 'premul' });
+      program.use();
+      paths.forEach((_, i) => meshes[i].draw());
+    },
+  };
+}
