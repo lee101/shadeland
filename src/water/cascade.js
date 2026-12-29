@@ -108,7 +108,7 @@ export function cascade({ points, width }, ground, tide) {
   eddy(rows[steps], radius * 1.5, 0.4);
   if (drop > 1.6 && landings.length < 6) landings.push({ row: rows[steps], drop });
   for (const { row, drop } of landings) {
-    eddy(row, radius * 1.95, 1);
+    eddy(row, radius * 2.65, 1);
     const scale = Math.min(width * 1.25, Math.sqrt(drop) * 1.6);
     const phase = Math.abs(row.x * 0.57 + row.z * 0.31) % 1;
     for (let i = 0; i < 144; i++) {
@@ -125,13 +125,13 @@ export const spray = /* glsl */ `
 vec3 toss(vec4 mark, float t, vec2 forward, vec3 right, vec3 up) {
   // Foam rolls out along the surface; beads leave the curtain in staggered fans.
   float id = mark.w, seed = fract(id * .75487), fan = sin(id * 2.4);
-  bool foam = id < 25., mist = id >= 114.;
+  bool foam = id < 37., mist = id >= 114.;
   float age = fract(t * (foam ? .83 + seed * .57 : 1.15 + seed * .68) + id * .568);
   float arc = 4. * age * (1. - age);
   vec2 drift = forward * (.17 + seed * .58) + vec2(-forward.y, forward.x) * fan * .49;
-  float apex = foam ? .045 + .14 * seed : .105 + .42 * seed * seed;
+  float apex = foam ? .055 + .23 * seed : .105 + .42 * seed * seed;
   vec3 p = vec3(drift.x * age, apex * arc, drift.y * age);
-  float size = foam ? (.077 + .10 * age) : .004 + .012 * fract(id * .326);
+  float size = foam ? (.106 + .13 * age) : .004 + .012 * fract(id * .326);
   if (mist) {
     p *= vec3(1.4, 1.22, 1.4);
     size = .003 + .005 * seed;
@@ -167,11 +167,11 @@ float flecks(vec2 p) {
   return (1.-smoothstep(.27,.84,px))*smoothstep(.68,.82,mask);
 }
 vec4 cascadePaint(vec4 mark, float t) {
-  vec3 white = vec3(.996,.985,.934), pale = vec3(.73,.89,.92);
+  vec3 white = vec3(.996,.985,.934), pale = vec3(.77,.91,.86);
   if (mark.w > 1.5) {
     vec2 p = mark.xy;
     float r = length(p);
-    if (mark.w >= 25.) {
+    if (mark.w >= 37.) {
       float px = max(.05,.55*fwidth(r));
       float sun = dot(p,vec2(-.55,.83));
       float light = smoothstep(-.19,.18,sun+.35-r*.26);
@@ -183,8 +183,9 @@ vec4 cascadePaint(vec4 mark, float t) {
     float d = r + .46 * (dab(3.4*p + mark.w + t*.7)-.5);
     float lit = smoothstep(-.38,.08, p.y-.42*p.x+.2-d*.24);
     float froth = flecks(8.*p + mark.w + .32*t);
-    vec3 mist = mix(vec3(.62,.81,.87),white,lit);
-    return vec4(mix(mist,white,froth),(.81+.19*froth)*(1.-smoothstep(.62,1.,d-.12*froth)));
+    vec3 mist = mix(vec3(.73,.86,.85),white,lit);
+    float spatter = dab(22.*p+mark.w+.52*t);
+    return vec4(mix(mist,white,froth),(.81+.19*froth)*(1.-smoothstep(.47,1.,d-.12*froth+.38*(spatter-.5))));
   }
   if (mark.w > .5) {
     vec2 p = mark.xy;
@@ -216,8 +217,14 @@ vec4 cascadePaint(vec4 mark, float t) {
   float stroke = dab(vec2(14.*q,4.2*flow));
   float grain = dab(vec2(32.*q,6.5*flow));
   float body = .57*fold + .33*stroke + .1*bend;
-  vec3 c = mix(vec3(.105,.41,.47),vec3(.42,.78,.77),smoothstep(.17,.72,body));
-  c = mix(c, pale, clamp(.57*steep + .29*body,0.,1.));
+  // The rock splits the flow into veils. Anchor the gaps to the channel,
+  // not the moving highlights, so a split persists as the water falls.
+  float channel = u+.046*sin(4.*mark.y+3.*u)+.032*twist;
+  float seams = dab(vec2(5.*channel+2.3,1.36*mark.y));
+  float split = smoothstep(.56,.86,seams)*smoothstep(.06,.49,steep);
+  float veil = .5+.5*cos(10.*channel+1.3*mark.y);
+  vec3 c = mix(vec3(.21,.44,.48),vec3(.49,.77,.71),smoothstep(.17,.72,body));
+  c = mix(c, pale, clamp(.42*steep + .18*body+.32*veil,0.,1.));
   float broken = fine * (grain-.5);
   float foam = smoothstep(.60,.73,.64*stroke + .36*fold + .19*broken + .055*steep);
   float glint = smoothstep(.71,.82,grain+.26*(fold-.5)) * fine;
@@ -228,14 +235,16 @@ vec4 cascadePaint(vec4 mark, float t) {
   float fibers = close*(hairs-.5);
   float glints = smoothstep(.68,.85,hairs+.34*(cracks-.5));
   float edge = abs(q) + .063*(stroke-.5) + .07*fibers;
-  float fringe = smoothstep(.79,.955,edge+.22*broken);
+  float fringe = smoothstep(.74,.97,edge+.22*broken)*smoothstep(.23,.68,stroke);
   float lace = flecks(vec2(39.*q,18.*flow));
-  float froth = foam+.74*glint+fringe+.64*glints*close;
+  float froth = .68*foam+.51*glint+fringe+.52*glints*close+.26*veil*steep;
   froth += lace*smoothstep(.41,.7,stroke);
   c += .16*broken + .27*fibers + close*.09*(cracks-.5);
   c = mix(c, pale, smoothstep(.38,.8,froth));
   c = mix(c, white, smoothstep(.59,1.12,froth+.47*fibers));
   float fleck = lace*.91 + glints*.44*close*smoothstep(.41,.72,stroke);
-  float alpha = max(1.-smoothstep(.9,.993,edge),fleck*(1.-smoothstep(.98,1.11,abs(u))));
-  return vec4(mix(c,white,smoothstep(.91,1.04,edge)),min(1.,alpha));
+  float alpha = (1.-smoothstep(.65,1.03,edge+.09*broken))*(.94-.49*split);
+  c = mix(c,vec3(.17,.30,.32),split*.85);
+  float dust = fleck*(1.-smoothstep(.98,1.11,abs(u)));
+  return vec4(mix(c,white,min(1.,dust)),max(alpha,min(1.,dust)));
 }`;
