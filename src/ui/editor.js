@@ -3,6 +3,7 @@ import { drawFullscreen, FULLSCREEN_VS, Mesh, setState, Target } from '../core/g
 import { landmarkViews } from '../core/landmarks.js';
 import { add, clamp, dot, lerp, rad, scale, smoothstep, sub, TAU } from '../core/math.js';
 import { createPanel } from './panel.js';
+import { river } from '../world/highlands.js';
 
 const mac = /Mac|iP(hone|ad)/.test(navigator.platform);
 const SCULPT = ['size', 'strength'], SCATTER = ['size', 'density'];
@@ -19,11 +20,12 @@ const TOOLS = {
   flatten: { group: 'sculpt', label: 'Flatten', key: '5', options: SCULPT, does: 'Levels to where you start', shift: SMOOTH, glyph: [-14, 13, 14, 13, 0, 36, 0, 20, -6, 26, 0, 20, 6, 26, 0, 20] },
   cliff: { group: 'sculpt', label: 'Cliff', key: '6', options: ['size', 'strength', 'cliff'], does: 'Lifts a steep plateau', shift: SMOOTH, glyph: [-13, 15, 0, 15, 0, 15, 1, 32, 1, 32, 14, 32] },
   noise: { group: 'sculpt', label: 'Roughen', key: '7', options: SCULPT, does: 'Adds bumps and hollows', shift: SMOOTH, glyph: [-14, 17, -7, 29, -7, 29, 0, 17, 0, 17, 7, 31, 7, 31, 14, 18] },
-  'paint-sand': { group: 'paint', label: 'Sand', key: '8', options: SCULPT, does: 'Turns the ground to sand', tint: [0.95, 0.79, 0.56] },
+  'paint-sand': { group: 'paint', label: 'Sand', key: '8', options: SCULPT, does: 'Broad patches on dry land rise into wind-shaped dunes on release', tint: [0.95, 0.79, 0.56] },
   'paint-grass': { group: 'paint', label: 'Grass', key: '8', options: SCULPT, does: 'Turns the ground to meadow', tint: [0.66, 0.77, 0.42] },
   'paint-rock': { group: 'paint', label: 'Bare rock', key: '8', options: SCULPT, does: 'Turns the ground to rock', tint: [0.79, 0.66, 0.55] },
   'paint-auto': { group: 'paint', label: 'Natural', key: '8', options: SCULPT, does: 'Lets nature decide again', tint: [0.65, 0.8, 0.73] },
   waterfall: { group: 'paint', label: 'Waterfall', key: '8', options: ['size'], does: 'Drag downhill to pour water. Shift brushes away a stream', tint: [0.32, 0.81, 0.85] },
+  river: { group: 'paint', label: 'River', key: '8', options: ['size'], does: 'Click a spring to carve a downhill stream. Shift removes water, not the channel', tint: [0.32, 0.81, 0.85] },
 
   // `foot` is the radius of ground an item keeps for itself, as a share of its scale; `dry` ones need land.
   // `body` is how far it reaches around its foot and how high, in the same way; palms lean, so they reach far.
@@ -169,7 +171,8 @@ export default async function create(ctx) {
   // Options as the sliders hold them. Brush size is a share of the view, so it feels the same at every zoom.
   const options = { size: 0.58, strength: 0.45, density: 0.5, cliff: 6 };
   // Below the smallest radius a brush would fall between the cells of the terrain.
-  const radius = () => tool === 'waterfall' ? 0.4 * 15 ** options.size : clamp(0.04 * 15 ** options.size * Math.max(camera.pose.dist * camera.tanHalf, 1.5), 0.4, 42);
+  const stream = () => tool === 'waterfall' || tool === 'river';
+  const radius = () => stream() ? 0.4 * 15 ** options.size : clamp(0.04 * 15 ** options.size * Math.max(camera.pose.dist * camera.tanHalf, 1.5), 0.4, 42);
   /** Size of an item to be placed (m) for a position of the slider. */
   const sizeAt = (k) => lerp(...TOOLS[tool].scale, clamp(k) ** 1.6);
   const metres = (m) => `${m.toFixed(m < 1 ? 2 : m < 10 ? 1 : 0)} m`;
@@ -527,15 +530,19 @@ export default async function create(ctx) {
     lastRay = rayAt(pointer.x, pointer.y);
     ctx.world.begin();
     stroke = { px: brush.x, pz: brush.z, level: brush.y, splash: 0, time: 0, placed: false, plucked: null };
-    if (tool === 'waterfall') {
+    if (stream()) {
       stroke.remove = pointer.shift;
       stroke.points = [[brush.x, brush.z]];
       stroke.width = 2 * radius();
+      if (tool === 'river' && !stroke.remove && ctx.world.waterfalls.length < 24) {
+        const path = river(terrain, brush.x, brush.z, stroke.width, params.tide);
+        if (path) ctx.world.waterfalls = [...ctx.world.waterfalls, path];
+      }
     }
   }
   function endStroke() {
     if (!stroke) return;
-    ctx.world.commit();
+    ctx.world.commit(tool === 'paint-sand');
     stroke = null;
     if (TOOLS[tool].group === 'sculpt') rest = { x: pointer.x, y: pointer.y, left: false, free: false };
   }
@@ -682,7 +689,9 @@ export default async function create(ctx) {
 
   function work(dt) {
     const { group } = TOOLS[tool];
-    if (tool === 'waterfall') pour();
+    if (stream()) {
+      if (tool === 'waterfall' || stroke.remove) pour();
+    }
     else if (tool === 'erase') {
       pluck();
       ctx.scatter.erase(brush.x, brush.z, radius());
@@ -765,6 +774,11 @@ export default async function create(ctx) {
     undo() { retrace(() => ctx.world.undo(), left.undo, left.redo); },
     redo() { retrace(() => ctx.world.redo(), left.redo, left.undo); },
     regenerate(seed) { replace(() => ctx.world.regenerate(seed)); },
+    highlands(seed) {
+      replace(() => ctx.world.regenerate(seed, true));
+      stand({ target: [-5, 8, -11], yaw: 12, pitch: 28, dist: 162, fov: 46 }, true);
+    },
+    erode() { finish(); ctx.world.erode(); },
     load(data) { replace(() => ctx.world.load(data)); },
     save() { endStroke(); return ctx.world.save(); },
     view(name) { stand(name); },
@@ -993,11 +1007,11 @@ export default async function create(ctx) {
   function readout() {
     const now = TOOLS[effective()];
     if (brush.edge) return panel.setReadout('The map ends here', pointer);
-    if (brush.on && tool === 'waterfall') {
+    if (brush.on && stream()) {
       if (stroke?.remove ?? pointer.shift) return panel.setReadout('Erase stream', pointer);
       if (stroke?.points.length === 256) return panel.setReadout('Start another stroke', pointer);
       if (ctx.world.waterfalls.length >= 24 && !(stroke?.points.length > 1)) return panel.setReadout('24 streams · Shift to erase', pointer);
-      if (!stroke) return panel.setReadout('Drag downhill · Shift to erase', pointer);
+      if (!stroke) return panel.setReadout(tool === 'river' ? 'Click uphill · Shift to erase water' : 'Drag downhill · Shift to erase', pointer);
     }
     if (!brush.on || (now.group !== 'sculpt' && !now.scale)) return panel.setReadout('');
     if (now.scale) return panel.setReadout(next.fit ? '' : next.block, pointer);
