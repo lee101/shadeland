@@ -11,6 +11,7 @@ out float vCover;
 ${spray}
 void main() {
   vec3 p = aPos;
+  bool seaFoam = false;
   // The generated stone buttresses stand proud of the height field.
   if (aMark.w < .5) {
     for (int i = 0; i <= 14; ++i) {
@@ -21,7 +22,12 @@ void main() {
   } else {
     if (p.y < uWave.x + .5) {
       float bed = heightAt(p.xz);
-      if (bed < uWave.x + .35) p.y = max(p.y, swashAt(p.xz, bed).level + .04);
+      if (bed < uWave.x + .35) {
+        Swash s = swashAt(p.xz, bed);
+        seaFoam = aMark.w < 1.5 && bed < uWave.x + .14;
+        float crest = crestLift(s, s.shore.b) * smoothstep(0., .25, s.depth);
+        p.y = max(p.y, s.level + crest + .045);
+      }
     }
     if (aMark.w > 1.5) {
       p.y = max(p.y, objectTop(p.xz) + .12);
@@ -33,14 +39,20 @@ void main() {
   float bias = aMark.w < .5 ? .23 + .82 * aMark.z : .055;
   bias = min(bias, .055 * distance(p, uCamPos.xyz));
   vec4 clip = uViewProj * vec4(p, 1.);
-  if (clip.w > uLens.x + bias) {
+  if (seaFoam && clip.w > uLens.x * 2.) {
+    // Match the water grid's distance-dependent depth offset. Otherwise
+    // the sea hides even foam that is physically above its surface.
+    float away = distance(p, uCamPos.xyz);
+    vec4 nearer = uViewProj * vec4(mix(p, uCamPos.xyz, min(.4, .16 / away + .01)), 1.);
+    clip.z = nearer.z * clip.w / nearer.w;
+  } else if (clip.w > uLens.x + bias) {
     vec4 nearer = uViewProj * vec4(p - uCamFwd.xyz * bias, 1.);
     clip.z = nearer.z * clip.w / nearer.w;
   }
   gl_Position = clip;
   // Let the sea paint take over from the current in the shallows.
   float shore = smoothstep(.08, .52, (aMark.w < .5 ? p.y : aPos.y) - uWave.x);
-  vCover = aMark.w > 1.5 ? 1. : mix(aMark.w > .5 ? .64 : .06, 1., shore);
+  vCover = aMark.w > 1.5 ? 1. : mix(aMark.w > .5 ? .87 : .06, 1., shore);
   vMark = aMark;
   // A rock can lift just one side of the sheet several metres. Carry the
   // paint up with it, rather than stretching one highlight over a whole face.

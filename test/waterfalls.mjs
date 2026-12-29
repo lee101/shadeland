@@ -37,6 +37,20 @@ test('the sheet clears the cliff, splashes on landing and follows the tide', () 
   assert.deepEqual(cascade({ ...stream, points: [[1, 1], [1, 1]] }, slope, 0), []);
 });
 
+test('impact foam opens downstream and scales with brush width', () => {
+  const bed = x => x < 0 ? 8 : -1;
+  for (const width of [1, 3, 6]) {
+    const marks = cascade({ ...stream, width }, bed, 0);
+    const foam = marks.filter(v => v[6] === 1 && v[5] === 1);
+    const spray = marks.find(v => v[6] > 1);
+    assert.ok(foam.length && spray);
+    const xs = foam.map(v => v[0]);
+    assert.ok((Math.min(...xs) + Math.max(...xs)) / 2 > spray[0]);
+    assert.ok(Math.max(...foam.map(v => v[2])) > width);
+    assert.ok(foam.every(v => v[1] < .15));
+  }
+});
+
 test('offshore foam stays level where its edges overlap a rock', () => {
   const bed = (x, z) => Math.abs(z) > 1 ? 4 : -2;
   const foam = cascade(stream, bed, 1).filter(v => v[6] === 1);

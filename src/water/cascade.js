@@ -108,7 +108,7 @@ export function cascade({ points, width }, ground, tide) {
   eddy(rows[steps], radius * 1.5, 0.4);
   if (drop > 1.6 && landings.length < 6) landings.push({ row: rows[steps], drop });
   for (const { row, drop } of landings) {
-    eddy(row, radius * 2.65, 1);
+    eddy(row, radius * 3.35, 1);
     const scale = Math.min(width * 1.25, Math.sqrt(drop) * 1.6);
     const phase = Math.abs(row.x * 0.57 + row.z * 0.31) % 1;
     for (let i = 0; i < 144; i++) {
@@ -138,7 +138,11 @@ vec3 toss(vec4 mark, float t, vec2 forward, vec3 right, vec3 up) {
   }
   size *= smoothstep(0., .14, age) * (1. - smoothstep(.56, 1., age));
   vec2 q = mark.xy;
-  if (!foam) {
+  if (foam) {
+    // Fan the rising spray away from the impact, then flatten as it settles.
+    q.y *= .7 + .7 * (1. - age);
+    q.x += q.y * dot(vec2(right.x,right.z),drift) * .8;
+  } else {
     // Stretch the drop along its projected velocity, rounding it off at the apex.
     vec3 v = vec3(drift.x, 4. * apex * (1. - 2. * age), drift.y);
     vec2 screen = vec2(dot(v, right), dot(v, up));
@@ -185,24 +189,31 @@ vec4 cascadePaint(vec4 mark, float t) {
     float froth = flecks(8.*p + mark.w + .32*t);
     vec3 mist = mix(vec3(.73,.86,.85),white,lit);
     float spatter = dab(22.*p+mark.w+.52*t);
-    return vec4(mix(mist,white,froth),(.81+.19*froth)*(1.-smoothstep(.47,1.,d-.12*froth+.38*(spatter-.5))));
+    float billow = dab(6.*p+mark.w-.48*t);
+    float edge = d-.12*froth+.29*(spatter-.5)+.36*(billow-.5);
+    return vec4(mix(mist,white,froth),(.78+.22*froth)*(1.-smoothstep(.43,.96,edge)));
   }
   if (mark.w > .5) {
     vec2 p = mark.xy;
     float r = length(p);
     vec2 drift = p + .055*vec2(sin(9.*p.y+t),cos(8.*p.x-t));
     float d = r + .14*(dab(drift*4.+.4*t)-.5);
-    float rings = sin(22.*d - t*7.);
-    float lace = dab(12.*drift + sin(.9*t));
-    float broken = dab(32.*drift - t*.67);
-    float rim = rings + 1.28*lace + .43*broken - .79;
-    float foam = smoothstep(.67,.98,rim);
-    foam += mark.z*(1.-smoothstep(.23,.7,d+.43*(lace-.5)));
-    float beads = flecks(28.*drift) + .73*flecks(51.*p+.3*t);
-    foam += beads*smoothstep(-.6,.65,rim);
-    vec3 c = mix(vec3(.13,.51,.56), pale, .39+.18*rings+.18*broken);
-    float cover = (1.-smoothstep(.6,.98,d)) * (.58+.42*min(foam,1.));
-    return vec4(mix(c,white,min(1.,foam)),cover);
+    // Thin advancing rims, torn into patches that trail off into clear water.
+    vec2 outward = p / max(.14,r);
+    vec2 wash = .38*outward + vec2(.32*d+.07*drift.x,d-.135*t);
+    float lace = dab(10.*wash);
+    float broken = dab(28.*wash+3.);
+    float phase = 23.*d - 3.1*t + .95*(broken-.5);
+    float rings = sin(phase);
+    float rim = rings + 1.17*lace + .53*broken - .79;
+    float aa = min(.36,.09*fwidth(phase));
+    float foam = smoothstep(.68-aa,.97+aa,rim);
+    float churn = mark.z*(1.-smoothstep(.18,.59,d+.37*(lace-.5)));
+    float beads = flecks(28.*wash) + .73*flecks(51.*wash+7.);
+    foam = min(1.,foam+churn+beads*smoothstep(-.5,.65,rim));
+    vec3 c = mix(vec3(.22,.58,.57),pale,.48+.19*rings+.22*broken);
+    float cover = (1.-smoothstep(.57,.98,d)) * (.12+.31*churn+.77*foam);
+    return vec4(mix(c,white,foam),min(1.,cover));
   }
   // Both washes and their broken highlights travel downstream. No frame noise.
   float u = mark.x, steep = mark.z, flow = mark.y - t;
@@ -237,7 +248,7 @@ vec4 cascadePaint(vec4 mark, float t) {
   float edge = abs(q) + .063*(stroke-.5) + .07*fibers;
   float fringe = smoothstep(.74,.97,edge+.22*broken)*smoothstep(.23,.68,stroke);
   float lace = flecks(vec2(39.*q,18.*flow));
-  float froth = .68*foam+.51*glint+fringe+.52*glints*close+.26*veil*steep;
+  float froth = .73*foam+.55*glint+fringe+.52*glints*close+.4*veil*steep;
   froth += lace*smoothstep(.41,.7,stroke);
   c += .16*broken + .27*fibers + close*.09*(cracks-.5);
   c = mix(c, pale, smoothstep(.38,.8,froth));
