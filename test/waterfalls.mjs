@@ -6,6 +6,26 @@ import { TYPES } from '../src/world/scatter.js';
 
 const stream = { width: 3, points: [[-4, 0], [0, 0], [8, 0]] };
 
+test('paint travels forward, accelerates off a ledge and slows in the pool', () => {
+  const vertices = cascade(stream, (x) => x < 0 ? 8 : -1, 0);
+  const middle = new Map();
+  for (const [x, y, , side, time, , kind, dx, dz] of vertices) {
+    if (kind === 0 && side === 0) middle.set(x, { x, y, time });
+    if (kind > 1) {
+      assert.equal(dx, -1);
+      assert.ok(Math.abs(dz) < 1e-6);
+    }
+  }
+  const rows = [...middle.values()];
+  const speeds = rows.slice(1).map(({ x, y, time }, i) => {
+    const prev = rows[i];
+    assert.ok(time > prev.time);
+    return Math.hypot(x - prev.x, y - prev.y) / (time - prev.time);
+  });
+  assert.ok(speeds[0] < 2 && Math.max(...speeds) > 8);
+  assert.ok(speeds.at(-1) < 2);
+});
+
 test('the sheet clears the cliff, splashes on landing and follows the tide', () => {
   const slope = (x) => x < 0 ? 8 : -1;
   const marks = cascade(stream, slope, 1);

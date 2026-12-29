@@ -2,7 +2,7 @@ import { Mesh, setState } from '../core/gl.js';
 import { cascade, spray, wash } from './cascade.js';
 
 const VS = /* glsl */ `
-#include <world>
+#include <swash>
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aMark;
 layout(location = 2) in vec2 aUpstream;
@@ -18,8 +18,13 @@ void main() {
       float rock = objectTop(p.xz + aUpstream * d);
       p.y = max(p.y, rock + .28 - .8 * d * d);
     }
-  } else if (aMark.w > 1.5) p.y = max(p.y, objectTop(p.xz) + .12);
-  if (aMark.w > 1.5) p += toss(aMark, uTime, transpose(uView)[0].xyz, transpose(uView)[1].xyz);
+  } else {
+    if (p.y < uWave.x + .5) p.y = max(p.y, swashAt(p.xz, heightAt(p.xz)).level + .04);
+    if (aMark.w > 1.5) {
+      p.y = max(p.y, objectTop(p.xz) + .12);
+      p += toss(aMark, uTime, -aUpstream, transpose(uView)[0].xyz, transpose(uView)[1].xyz);
+    }
+  }
   // As with the sea spray, allow a little depth for the rock details
   // missing from the coarse top map. Never pull through the near plane.
   float bias = aMark.w < .5 ? .32 + .8 * aMark.z : .18;
@@ -30,9 +35,12 @@ void main() {
   }
   gl_Position = clip;
   // Let the sea paint take over from the current in the shallows.
-  float shore = smoothstep(.08, .52, p.y - uWave.x);
-  vCover = aMark.w > 1.5 ? 1. : mix(aMark.w > .5 ? .38 : .06, 1., shore);
+  float shore = smoothstep(.08, .52, aPos.y - uWave.x);
+  vCover = aMark.w > 1.5 ? 1. : mix(aMark.w > .5 ? .64 : .06, 1., shore);
   vMark = aMark;
+  // A rock can lift just one side of the sheet several metres. Carry the
+  // paint up with it, rather than stretching one highlight over a whole face.
+  if (aMark.w < .5) vMark.y -= (p.y - aPos.y) * .105;
 }`;
 
 const FS = /* glsl */ `
