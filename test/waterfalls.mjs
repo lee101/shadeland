@@ -37,6 +37,13 @@ test('the sheet clears the cliff, splashes on landing and follows the tide', () 
   assert.deepEqual(cascade({ ...stream, points: [[1, 1], [1, 1]] }, slope, 0), []);
 });
 
+test('offshore foam stays level where its edges overlap a rock', () => {
+  const bed = (x, z) => Math.abs(z) > 1 ? 4 : -2;
+  const foam = cascade(stream, bed, 1).filter(v => v[6] === 1);
+  assert.ok(foam.some(([x, , z]) => bed(x, z) > 1));
+  assert.ok(foam.every(([, y]) => y >= 1 && y < 1.15));
+});
+
 test('water-only edits round-trip without terrain changes; malformed files leave the world intact', async () => {
   const items = Object.fromEntries(TYPES.map((key) => [key, { keys: [], rows: [] }]));
   const ctx = {

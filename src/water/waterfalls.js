@@ -19,7 +19,10 @@ void main() {
       p.y = max(p.y, rock + .28 - .8 * d * d);
     }
   } else {
-    if (p.y < uWave.x + .5) p.y = max(p.y, swashAt(p.xz, heightAt(p.xz)).level + .04);
+    if (p.y < uWave.x + .5) {
+      float bed = heightAt(p.xz);
+      if (bed < uWave.x + .35) p.y = max(p.y, swashAt(p.xz, bed).level + .04);
+    }
     if (aMark.w > 1.5) {
       p.y = max(p.y, objectTop(p.xz) + .12);
       p += toss(aMark, uTime, -aUpstream, transpose(uView)[0].xyz, transpose(uView)[1].xyz);
@@ -27,7 +30,8 @@ void main() {
   }
   // As with the sea spray, allow a little depth for the rock details
   // missing from the coarse top map. Never pull through the near plane.
-  float bias = aMark.w < .5 ? .32 + .8 * aMark.z : .18;
+  float bias = aMark.w < .5 ? .23 + .82 * aMark.z : .055;
+  bias = min(bias, .055 * distance(p, uCamPos.xyz));
   vec4 clip = uViewProj * vec4(p, 1.);
   if (clip.w > uLens.x + bias) {
     vec4 nearer = uViewProj * vec4(p - uCamFwd.xyz * bias, 1.);
@@ -35,7 +39,7 @@ void main() {
   }
   gl_Position = clip;
   // Let the sea paint take over from the current in the shallows.
-  float shore = smoothstep(.08, .52, aPos.y - uWave.x);
+  float shore = smoothstep(.08, .52, (aMark.w < .5 ? p.y : aPos.y) - uWave.x);
   vCover = aMark.w > 1.5 ? 1. : mix(aMark.w > .5 ? .64 : .06, 1., shore);
   vMark = aMark;
   // A rock can lift just one side of the sheet several metres. Carry the
