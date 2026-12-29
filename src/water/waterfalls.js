@@ -7,6 +7,7 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec4 aMark;
 layout(location = 2) in vec2 aUpstream;
 out vec4 vMark;
+out float vCover;
 ${spray}
 void main() {
   vec3 p = aPos;
@@ -28,16 +29,21 @@ void main() {
     clip.z = nearer.z * clip.w / nearer.w;
   }
   gl_Position = clip;
+  // Let the sea paint take over from the current in the shallows.
+  float shore = smoothstep(.08, .52, p.y - uWave.x);
+  vCover = aMark.w > 1.5 ? 1. : mix(aMark.w > .5 ? .38 : .06, 1., shore);
   vMark = aMark;
 }`;
 
 const FS = /* glsl */ `
 #include <frame>
 in vec4 vMark;
+in float vCover;
 out vec4 o;
 ${wash}
 void main() {
   vec4 c = cascadePaint(vMark, uTime);
+  c.a *= vCover;
   o = vec4(c.rgb * c.a, c.a);
 }`;
 
