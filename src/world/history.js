@@ -4,6 +4,7 @@ import { SCHEMA } from '../core/params.js';
 import { CELL } from './cliffs.js';
 import { TYPES } from './scatter.js';
 import { PEAK } from './terrain.js';
+import { dunes, erode, highlands } from './highlands.js';
 
 const VERSION = 3; // of saved islands
 const LIMIT = 40;
@@ -258,8 +259,11 @@ export default async function create(ctx) {
       terrain.startStroke();
     },
     /** Call when the stroke ends. A stroke that changed nothing leaves no entry. After a large one the ground settles over the next frames. */
-    commit() {
+    commit(sand = false) {
       if (!lists || closing) return;
+      if (sand && terrain.edited) {
+        dunes(terrain, params.bearing, cover.base);
+      }
       closing = close();
       proceed(SLICE);
     },
@@ -277,14 +281,34 @@ export default async function create(ctx) {
       undo.push(swap(redo.pop()));
       notify();
     },
-    /** Replaces the island with a freshly generated one. */
-    regenerate(seed) {
+    /** One pass of rainfall incision, one undo entry. */
+    erode() {
       this.begin();
-      terrain.generate(seed);
-      paths = [];
+      erode(terrain, params.tide);
+      terrain.limitRelief();
+      finish();
+    },
+    /** Replaces the island with a freshly generated one. */
+    regenerate(seed, alpine = false) {
+      this.begin();
+      const before = settings();
+      if (alpine) {
+        terrain.seed = seed;
+        apply({ snowLine: 19, lakes: 1 });
+        paths = highlands(terrain, seed);
+        dunes(terrain, params.bearing);
+        terrain.limitRelief();
+        erode(terrain, params.tide);
+        terrain.limitRelief();
+        terrain.touch(0, 0, terrain.res, terrain.res, true);
+      } else {
+        apply({ snowLine: SCHEMA.snowLine.value, lakes: SCHEMA.lakes.value });
+        terrain.generate(seed);
+        paths = [];
+      }
       terrain.flush();
-      scatter.populate(seed);
-      finish(settings());
+      scatter.populate(alpine ? seed + 1000000 : seed, alpine);
+      finish(before);
     },
     /** Snapshot that survives JSON.stringify and restores the exact state. */
     save() {
@@ -306,7 +330,7 @@ export default async function create(ctx) {
       if (!Array.isArray(paint) || paint.length < 3 || paint.length > 4) throw new Error('no paint');
       const values = data.params ?? {};
       if (!isTable(values)) throw new Error('bad settings');
-      const wanted = {};
+      const wanted = { snowLine: SCHEMA.snowLine.value, lakes: SCHEMA.lakes.value, bearing: SCHEMA.bearing.value };
       for (const key of SAVED) {
         if (!Object.hasOwn(values, key)) continue;
         if (!Number.isFinite(values[key])) throw new Error(`bad ${key}`);
